@@ -8,7 +8,7 @@ export const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 });
 
 const DEFAULT_EXAM = "2027-01-31";
-const KEYS = ["materials", "questions", "media", "settings", "progress", "attempts", "logs", "exams", "queue", "lastSync"];
+const KEYS = ["materials", "questions", "media", "settings", "progress", "attempts", "logs", "exams", "queue", "lastSync", "marks", "marksDirty"];
 
 export const state = {
   user: null,
@@ -22,6 +22,10 @@ export const state = {
   exams: [], // 模擬試験の結果
   examsReady: true, // 保管庫に模擬試験の表があるか（追加の設定をしたか）
   queue: [],
+  // メモ・あとで見る・暗記カード（"種類|ID" → { value, updated_at }）。value が空なら「なし」
+  marks: null,
+  marksDirty: [], // まだ保管庫に送っていないもの
+  marksReady: true, // 保管庫に置き場所があるか（003_marks.sql を実行したか）
   lastSync: null,
   syncing: false,
   syncError: "",
@@ -71,6 +75,7 @@ export async function init() {
     if (v !== undefined) state[k] = v;
   }
   if (!state.settings || !state.settings.exam_date) state.settings = { exam_date: DEFAULT_EXAM };
+  if (!state.marks) await migrateMarks();
   const { data } = await sb.auth.getSession();
   state.user = data.session ? data.session.user : null;
   sb.auth.onAuthStateChange((_event, session) => {
@@ -225,6 +230,7 @@ export function sync() {
     try {
       await flush();
       await pull();
+      await syncMarks();
       state.syncError = "";
     } catch (e) {
       console.error(e);
@@ -257,6 +263,154 @@ function schedulePush() {
     }
     emit();
   }, 1500);
+}
+
+// ===== メモ・あとで見る・暗記カードの「覚えた」 =====
+export const MARK_KINDS = ["star_q", "star_m", "note", "card"];
+
+function readLocal(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null");
+  } catch (_) {
+    return null;
+  }
+}
+
+// 前の版でこの端末だけに保存していた分を、同期のしくみに移す（1回だけ）
+async function migrateMarks() {
+  const marks = {};
+  const now = new Date().toISOString();
+  const add = (kind, id, value) => {
+    if (value) marks[`${kind}|${id}`] = { value: String(value), updated_at: now, init: true };
+  };
+  const stars = readLocal("fp3-stars") || {};
+  for (const id of Object.keys(stars.questions || {})) add("star_q", id, "1");
+  for (const id of Object.keys(stars.materials || {})) add("star_m", id, "1");
+  const notes = readLocal("fp3-notes") || {};
+  for (const [id, text] of Object.entries(notes)) add("note", id, String(text).trim() ? text : "");
+  const cards = readLocal("fp3-cards") || {};
+  for (const [id, v] of Object.entries(cards)) add("card", id, v === "known" ? "known" : "");
+  state.marks = marks;
+  state.marksDirty = Object.keys(marks);
+  await save("marks", "marksDirty");
+}
+
+export function getMark(kind, id) {
+  const m = state.marks && state.marks[`${kind}|${id}`];
+  return m ? m.value : "";
+}
+
+// その種類で「あり」になっているものを { ID: 値 } で返す
+export function marksOf(kind) {
+  const out = {};
+  for (const [key, m] of Object.entries(state.marks || {})) {
+    if (!m.value) continue;
+    const i = key.indexOf("|");
+    if (key.slice(0, i) === kind) out[key.slice(i + 1)] = m.value;
+  }
+  return out;
+}
+
+// changes: [[種類, ID, 値], ...]（値を "" にすると「なし」）
+export async function setMarks(changes) {
+  const now = new Date().toISOString();
+  const dirty = new Set(state.marksDirty);
+  for (const [kind, id, value] of changes) {
+    const key = `${kind}|${id}`;
+    state.marks[key] = { value: value ? String(value) : "", updated_at: now };
+    dirty.add(key);
+  }
+  state.marksDirty = [...dirty];
+  await save("marks", "marksDirty");
+  scheduleMarks();
+}
+export function setMark(kind, id, value) {
+  return setMarks([[kind, id, value]]);
+}
+
+let marksTimer = null;
+function scheduleMarks() {
+  clearTimeout(marksTimer);
+  marksTimer = setTimeout(() => {
+    if (state.user && navigator.onLine && !syncPromise) syncMarks().then((changed) => changed && emit());
+  }, 2000);
+}
+
+// 前の版から移した分（init）が保管庫にもあったときの合わせ方
+function mergeInit(kind, local, remote) {
+  if (kind === "note") {
+    if (!remote || remote === local) return local;
+    if (!local) return remote;
+    return `${remote}\n――（別の端末のメモ）――\n${local}`;
+  }
+  return local || remote; // あとで見る・覚えた：どちらかで付いていれば付ける
+}
+
+let marksSyncing = null;
+function syncMarks() {
+  if (marksSyncing) return marksSyncing;
+  marksSyncing = (async () => {
+    let remote;
+    try {
+      remote = await selectAll("user_marks");
+      state.marksReady = true;
+    } catch (e) {
+      state.marksReady = false; // 追加の設定（003_marks.sql）をするまでは、この端末だけで使う
+      return false;
+    }
+    let changed = false;
+    const dirty = new Set(state.marksDirty);
+    const now = new Date().toISOString();
+    for (const r of remote) {
+      const key = `${r.kind}|${r.item_id}`;
+      const l = state.marks[key];
+      const rt = Date.parse(r.updated_at);
+      if (!l) {
+        state.marks[key] = { value: r.value, updated_at: r.updated_at };
+        changed = true;
+      } else if (l.init) {
+        const v = mergeInit(r.kind, l.value, r.value);
+        if (v === r.value) {
+          state.marks[key] = { value: v, updated_at: r.updated_at };
+          dirty.delete(key);
+        } else {
+          state.marks[key] = { value: v, updated_at: now };
+          dirty.add(key);
+        }
+        if (v !== l.value) changed = true;
+      } else if (rt > Date.parse(l.updated_at)) {
+        if (l.value !== r.value) changed = true;
+        state.marks[key] = { value: r.value, updated_at: r.updated_at };
+        dirty.delete(key);
+      } else if (rt === Date.parse(l.updated_at)) {
+        dirty.delete(key);
+      }
+    }
+    for (const m of Object.values(state.marks)) delete m.init;
+    // 保管庫に送る（送っている間に変わったものは、次の回に送る）
+    const keys = [...dirty];
+    // いまの状態を覚えておき、送っている間に変わったものだけを「まだ送っていない」に残す
+    const snap = new Map();
+    for (const key of new Set([...state.marksDirty, ...keys])) if (state.marks[key]) snap.set(key, state.marks[key].updated_at);
+    for (let i = 0; i < keys.length; i += 500) {
+      const rows = keys.slice(i, i + 500).map((key) => {
+        const j = key.indexOf("|");
+        return { user_id: state.user.id, kind: key.slice(0, j), item_id: key.slice(j + 1), value: state.marks[key].value, updated_at: state.marks[key].updated_at };
+      });
+      const { error } = await sb.from("user_marks").upsert(rows, { onConflict: "user_id,kind,item_id" });
+      if (error) throw error;
+    }
+    state.marksDirty = state.marksDirty.filter((key) => !snap.has(key) || state.marks[key].updated_at !== snap.get(key));
+    await save("marks", "marksDirty");
+    // 前の版の保存分は保管庫に移せたので片付ける（ログインし直したときに古い印が戻ってこないように）
+    try {
+      for (const k of ["fp3-stars", "fp3-notes", "fp3-cards"]) localStorage.removeItem(k);
+    } catch (_) {}
+    return changed;
+  })().finally(() => {
+    marksSyncing = null;
+  });
+  return marksSyncing;
 }
 
 // ===== 学習の記録 =====
