@@ -366,12 +366,17 @@ async function materialView(mid, tab, ctx) {
     <section class="card memo">
       <div class="memo-head"><h2>📝 メモ</h2><button class="btn small star-btn" id="star-m"></button></div>
       <textarea id="memo" rows="3" placeholder="自分用のメモ"></textarea>
+      <button class="btn small" id="copy-memo">📋 メモをコピー</button>
     </section>
     ${tabs.length === 2 && !D.mediaFor(mid, "audio") ? `<p class="note">音声・動画・スライドは、パソコンの「管理」からアップロードできます。</p>` : ""}`;
 
   const memoEl = view.querySelector("#memo");
   memoEl.value = getNotes()[mid] || "";
   memoEl.addEventListener("input", () => setNote(mid, memoEl.value));
+  view.querySelector("#copy-memo").addEventListener("click", () => {
+    if (!memoEl.value.trim()) return toast("メモがまだありません");
+    copyText(memoText(m, memoEl.value));
+  });
   const starM = view.querySelector("#star-m");
   const drawStar = () => { starM.textContent = getStars().materials[mid] ? "★ あとで見る" : "☆ あとで見る"; };
   drawStar();
@@ -1400,6 +1405,30 @@ function toggleStar(kind, id) {
   D.setMark(k, id, on ? "1" : "");
   return on;
 }
+// Claude などに質問するときに貼り付けやすいように、教材名を付けてコピーする
+function memoText(m, text) {
+  return `FP3級「${m.title}」の勉強メモ：\n${text.trim()}`;
+}
+async function copyText(text) {
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch (_) {
+    // 古いブラウザなど、上の方法が使えないとき
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand("copy"); } catch (_) {}
+    ta.remove();
+  }
+  toast(ok ? "コピーしました" : "コピーできませんでした");
+}
+
 function syncNote() {
   return state.marksReady
     ? "メモ・「あとで見る」・暗記カードの「覚えた」は、保管庫に保存され、ほかの端末と同期されます。"
@@ -1429,8 +1458,16 @@ function marksView() {
     </section>
     <section class="card">
       <h2>📝 メモ（${noteMats.length}）</h2>
-      ${noteMats.length ? `<ul class="list">${noteMats.map((m) => `<li><a class="row" href="#/m/${encodeURIComponent(m.id)}"><span class="grow"><span class="row-title">${esc(m.title)}</span><span class="note">${esc(notes[m.id].slice(0, 80))}</span></span></a></li>`).join("")}</ul>` : `<p class="muted">教材ページの下にメモを書くと、ここに並びます。</p>`}
+      ${noteMats.length ? `<button class="btn small" id="copy-all">📋 メモを全部まとめてコピー</button><ul class="list">${noteMats.map((m) => `<li class="memo-row"><a class="row" href="#/m/${encodeURIComponent(m.id)}"><span class="grow"><span class="row-title">${esc(m.title)}</span><span class="note">${esc(notes[m.id].slice(0, 80))}</span></span></a><button class="btn small" data-copy="${esc(m.id)}" aria-label="${esc(m.title)} のメモをコピー">📋 コピー</button></li>`).join("")}</ul>` : `<p class="muted">教材ページの下にメモを書くと、ここに並びます。</p>`}
     </section>`;
+  view.querySelectorAll("[data-copy]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const m = mats.find((x) => x.id === b.dataset.copy);
+      copyText(memoText(m, notes[m.id]));
+    }),
+  );
+  const all = view.querySelector("#copy-all");
+  if (all) all.addEventListener("click", () => copyText(noteMats.map((m) => memoText(m, notes[m.id])).join("\n\n")));
   return { live: true };
 }
 

@@ -313,6 +313,11 @@ a.pill { text-decoration: none; }
 .memo-head { display: flex; align-items: center; justify-content: space-between; }
 .memo-head h2 { margin: 0; }
 .memo textarea { margin-top: 8px; }
+#copy-memo { margin-top: 8px; }
+#copy-all { margin-bottom: 8px; }
+.memo-row { display: flex; align-items: center; gap: 8px; }
+.memo-row .row { flex: 1; min-width: 0; }
+.memo-row .btn { flex: none; }
 .star-btn { margin: 6px 0; }
 #feedback .star-btn { width: auto; }
 .exam-modes { grid-template-columns: 1fr 1fr; }
