@@ -365,7 +365,7 @@ async function materialView(mid, tab, ctx) {
     <section class="card" id="panel"></section>
     <section class="card memo">
       <div class="memo-head"><h2>📝 メモ</h2><button class="btn small star-btn" id="star-m"></button></div>
-      <textarea id="memo" rows="3" placeholder="自分用のメモ（この端末に保存されます）"></textarea>
+      <textarea id="memo" rows="3" placeholder="自分用のメモ"></textarea>
     </section>
     ${tabs.length === 2 && !D.mediaFor(mid, "audio") ? `<p class="note">音声・動画・スライドは、パソコンの「管理」からアップロードできます。</p>` : ""}`;
 
@@ -1284,7 +1284,6 @@ function examResult() {
 }
 
 // ===== 暗記カード =====
-const CARD_KEY = "fp3-cards";
 function cardsOf(m) {
   const doc = new DOMParser().parseFromString(`<div>${m.content_html}</div>`, "text/html");
   const h = [...doc.querySelectorAll("h2")].find((x) => x.textContent.includes("覚えるべき数字"));
@@ -1299,7 +1298,7 @@ function cardsOf(m) {
 }
 
 function cardsView(scope = "all") {
-  const marks = loadJson(CARD_KEY) || {};
+  const marks = D.marksOf("card");
   const mats = S.sortedMaterials().filter((m) => scope === "all" || m.field === scope);
   const all = mats.flatMap(cardsOf);
   const known = (c) => marks[c.id] === "known";
@@ -1355,7 +1354,7 @@ function cardsView(scope = "all") {
     const mark = (v) => {
       if (v) marks[c.id] = "known";
       else delete marks[c.id];
-      saveJson(CARD_KEY, marks);
+      D.setMark("card", c.id, v ? "known" : "");
       if (!v) deck.push(c); // 「もう一度」は最後にもう一回出す
       i += 1;
       flipped = false;
@@ -1369,7 +1368,7 @@ function cardsView(scope = "all") {
     if (reset) reset.addEventListener("click", () => {
       if (!confirm("この範囲の「覚えた」の印を消しますか？")) return;
       for (const x of all) delete marks[x.id];
-      saveJson(CARD_KEY, marks);
+      D.setMarks(all.map((x) => ["card", x.id, ""]));
       build();
       draw();
     });
@@ -1385,26 +1384,26 @@ function cardsView(scope = "all") {
   };
 }
 
-// ===== メモ・しおり（この端末だけに保存） =====
+// ===== メモ・しおり（保管庫で端末どうし同期。追加の設定をするまではこの端末だけ） =====
 function getNotes() {
-  return loadJson("fp3-notes") || {};
+  return D.marksOf("note");
 }
 function setNote(mid, text) {
-  const n = getNotes();
-  if (text.trim()) n[mid] = text;
-  else delete n[mid];
-  saveJson("fp3-notes", n);
+  D.setMark("note", mid, text.trim() ? text : "");
 }
 function getStars() {
-  const s = loadJson("fp3-stars") || {};
-  return { materials: s.materials || {}, questions: s.questions || {} };
+  return { materials: D.marksOf("star_m"), questions: D.marksOf("star_q") };
 }
 function toggleStar(kind, id) {
-  const s = getStars();
-  if (s[kind][id]) delete s[kind][id];
-  else s[kind][id] = new Date().toISOString();
-  saveJson("fp3-stars", s);
-  return !!s[kind][id];
+  const k = kind === "materials" ? "star_m" : "star_q";
+  const on = !D.getMark(k, id);
+  D.setMark(k, id, on ? "1" : "");
+  return on;
+}
+function syncNote() {
+  return state.marksReady
+    ? "メモ・「あとで見る」・暗記カードの「覚えた」は、保管庫に保存され、ほかの端末と同期されます。"
+    : "メモと「あとで見る」の印は、今はこの端末だけに保存されます（ほかの端末と同期するには、保管庫の追加の設定が必要です）。";
 }
 
 function marksView() {
@@ -1418,7 +1417,7 @@ function marksView() {
     <a class="back" href="#/fields">‹ 教材一覧</a>
     <section class="card">
       <h1>★ メモ・しおり</h1>
-      <p class="note">メモと「あとで見る」の印は、この端末だけに保存されます。</p>
+      <p class="note">${esc(syncNote())}</p>
     </section>
     <section class="card">
       <h2>★ あとで見る教材（${starMats.length}）</h2>
