@@ -3,6 +3,7 @@ import { FIELDS, KIND_LABEL, STORAGE_LIMIT, FILE_LIMIT } from "./config.js";
 import * as D from "./data.js";
 import * as S from "./stats.js";
 import * as PL from "./player.js";
+import { showScratch } from "./scratch.js";
 
 const { state } = D;
 const view = document.getElementById("view");
@@ -98,6 +99,7 @@ async function render() {
   window.scrollTo(0, 0);
 
   if (!state.user) {
+    showScratch(false);
     nav.hidden = true;
     current = loginView();
     return;
@@ -105,6 +107,7 @@ async function render() {
   nav.hidden = false;
   const [page, a, b] = parseRoute();
   setActiveNav(page || "home");
+  showScratch(page === "quiz" || page === "exam" || (page === "m" && b === "quiz"));
   const ctx = { token, alive: () => token === renderToken };
   if (!page) current = homeView();
   else if (page === "fields") current = fieldsView();
