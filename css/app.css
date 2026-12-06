@@ -123,6 +123,13 @@ label.file input { padding: 8px; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: var(--shadow); }
 .stat span { display: block; font-size: 0.75rem; color: var(--muted); }
 .stat strong { font-size: 1.3rem; }
+/* ホームの欄：押すと根拠のページへ移る */
+a.stat { display: block; position: relative; padding-right: 26px; color: var(--text); text-decoration: none; }
+a.stat::after { content: "›"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 1.3rem; color: var(--muted); }
+a.stat:active { background: var(--chip); }
+@media (hover: hover) { a.stat:hover { border-color: var(--primary); } }
+/* 自動で下げたとき、上の帯に隠れないようにすき間をあける */
+.jump-target { scroll-margin-top: calc(64px + env(safe-area-inset-top)); }
 
 .list { list-style: none; margin: 0; padding: 0; }
 .list li + li { border-top: 1px solid var(--line); }

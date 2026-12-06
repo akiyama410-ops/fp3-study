@@ -114,7 +114,7 @@ async function render() {
   else if (page === "field") current = fieldView(a);
   else if (page === "m") current = await materialView(a, b, ctx);
   else if (page === "quiz") current = quizView(a);
-  else if (page === "record") current = recordView(b);
+  else if (page === "record") current = recordView(b, a);
   else if (page === "plan") current = planView();
   else if (page === "admin") current = adminView(ctx);
   else if (page === "listen") current = await listenView(ctx);
@@ -248,10 +248,10 @@ function homeView() {
       <div class="muted">試験日 ${esc(state.settings.exam_date)}</div>
     </section>
     <section class="grid4">
-      <div class="stat"><span>全体の進み具合</span><strong>${S.pct(S.overallRate())}</strong></div>
-      <div class="stat"><span>正解率</span><strong>${acc.rate == null ? "—" : S.pct(acc.rate)}</strong></div>
-      <div class="stat"><span>連続</span><strong>${S.streak()}日</strong></div>
-      <div class="stat"><span>勉強時間</span><strong>${S.fmtDuration(S.totalSeconds())}</strong></div>
+      <a class="stat" href="#/fields"><span>全体の進み具合</span><strong>${S.pct(S.overallRate())}</strong></a>
+      <a class="stat" href="#/record/acc"><span>正解率</span><strong>${acc.rate == null ? "—" : S.pct(acc.rate)}</strong></a>
+      <a class="stat" href="#/record/cal"><span>連続</span><strong>${S.streak()}日</strong></a>
+      <a class="stat" href="#/record/cal"><span>勉強時間</span><strong>${S.fmtDuration(S.totalSeconds())}</strong></a>
     </section>
     ${(() => {
       const r = S.reviewSummary();
@@ -1510,7 +1510,8 @@ async function fieldSlidesView(key, ctx) {
 }
 
 // ===== 記録 =====
-function recordView(monthStr) {
+// focus：ホームの欄から来たとき、その数字の根拠がある場所まで下げる（"acc"＝分野ごとの成績、"cal"＝カレンダー）
+function recordView(monthStr, focus) {
   const byDay = S.secondsByDay();
   const base = monthStr && /^\d{4}-\d{2}$/.test(monthStr) ? new Date(`${monthStr}-01T00:00:00`) : new Date();
   const y = base.getFullYear();
@@ -1538,11 +1539,11 @@ function recordView(monthStr) {
       <div class="stat"><span>連続</span><strong>${S.streak()}日</strong></div>
       <div class="stat"><span>正解率</span><strong>${acc.rate == null ? "—" : S.pct(acc.rate)}</strong></div>
     </section>
-    <section class="card">
+    <section class="card jump-target" id="rec-cal">
       <div class="cal-head"><a class="btn small" href="#/record/m/${key(prev)}">‹</a><h2>${y}年${mo + 1}月</h2><a class="btn small" href="#/record/m/${key(next)}">›</a></div>
       <div class="cal">${["日", "月", "火", "水", "木", "金", "土"].map((w) => `<div class="cal-w">${w}</div>`).join("")}${cells.join("")}</div>
     </section>
-    <section class="card">
+    <section class="card jump-target" id="rec-acc">
       <h2>分野ごとの成績</h2>
       <table class="table"><thead><tr><th>分野</th><th>進み具合</th><th>正解率</th><th>解答数</th></tr></thead><tbody>
       ${FIELDS.map((f) => {
@@ -1552,6 +1553,8 @@ function recordView(monthStr) {
       }).join("")}
       </tbody></table>
     </section>`;
+  const target = { acc: "#rec-acc", cal: "#rec-cal" }[focus];
+  if (target) view.querySelector(target).scrollIntoView({ block: "start" });
   return { live: true };
 }
 
